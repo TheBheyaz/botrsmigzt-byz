@@ -36,4 +36,5 @@ jobs:
           MAIL_TO: ${{ secrets.MAIL_TO }}
           ALAN_FILTRESI: ${{ vars.ALAN_FILTRESI }}
           TEST_TARIH: ${{ vars.TEST_TARIH }}
+          TEST_URL: ${{ vars.TEST_URL }}
         run: python check_rg.py

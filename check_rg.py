@@ -19,7 +19,6 @@ SEEN_FILE = Path("seen_links.json")
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 }
-# Varsayilan kelimeler: "arastirma gorevlisi" VEYA "psikoloji" (veya ikisi birlikte)
 DEFAULT_KEYWORDS = ("araştırma görevlisi", "arastirma gorevlisi", "psikoloji")
 
 
@@ -40,27 +39,33 @@ def normalize_tr(text):
 
 
 def get_candidate_urls():
+    test_url = os.environ.get("TEST_URL", "").strip()
+    if test_url:
+        return [test_url]
+
     tz = datetime.timezone(datetime.timedelta(hours=3))
     now = datetime.datetime.now(tz)
     test_date = os.environ.get("TEST_TARIH", "").strip()
 
     if re.fullmatch(r"\d{8}", test_date):
-        y, m, d = test_date[:4], test_date[4:6], test_date[6:8]
+        y, m = test_date[:4], test_date[4:6]
         return [
-            f"https://www.resmigazete.gov.tr/eskiler/{y}/{m}/{test_date}.htm",
+            f"https://www.resmigazete.gov.tr/ilanlar/eskiilanlar/{y}/{m}/{test_date}-4.htm",
         ]
 
-    date_str = now.strftime("%Y%m%d")
+    y = now.strftime("%Y")
+    m = now.strftime("%m")
+    ymd = now.strftime("%Y%m%d")
     return [
+        f"https://www.resmigazete.gov.tr/ilanlar/eskiilanlar/{y}/{m}/{ymd}-4.htm",
         "https://www.resmigazete.gov.tr/",
-        f"https://www.resmigazete.gov.tr/eskiler/{now.year}/{now.month:02d}/{date_str}.htm",
     ]
 
 
 def fetch_response(url):
     try:
         resp = requests.get(url, headers=HEADERS, timeout=25)
-        if resp.status_code == 200 and len(resp.content) > 500:
+        if resp.status_code == 200 and len(resp.content) > 300:
             return resp
     except requests.RequestException:
         pass
@@ -90,7 +95,7 @@ def load_seen():
 
 
 def save_seen(seen_set):
-    trimmed = list(seen_set)[-2000:]
+    trimmed = list(seen_set)[-3000:]
     SEEN_FILE.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -158,62 +163,64 @@ def main():
 
     if not main_resp:
         send_email(
-            "Resmi Gazete Bot Uyarisi: Sayfaya Ulasilamadi",
-            "Resmi Gazete sayfasina bugun ulasilamadi.",
+            "Resmi Gazete Bot Uyarisi: Ilan Sayfasina Ulasilamadi",
+            "Resmi Gazete ilan sayfasina bugun ulasilamadi.",
         )
         return
 
     main_resp.encoding = main_resp.apparent_encoding or "utf-8"
-    main_links = collect_links(base_url, main_resp.text)
+    page_links = collect_links(base_url, main_resp.text)
+    print(f"ILAN SAYFASINDAKI LINK SAYISI: {len(page_links)}")
 
-    # 1) "Cesitli Ilanlar" baglantisini bul
-    cesitli_urls = []
-    for title, href in main_links:
-        t_norm = normalize_tr(title)
-        h_norm = normalize_tr(href)
-        if any(k in t_norm for k in ("cesitli ilanlar", "ilanlar")) or "ilan" in h_norm:
-            if href not in cesitli_urls:
-                cesitli_urls.append(href)
-
-    print(f"CESITLI ILANLAR SAYFA SAYISI: {len(cesitli_urls)}")
-
-    # 2) Cesitli Ilanlar sayfalarindan PDF linklerini topla
+    # Universite sayfalarini ve dogrudan PDF'leri ayir
+    uni_pages = []
     pdf_candidates = []
     seen_pdf = set()
-    visited_pages = set()
 
-    queue = list(cesitli_urls[:5])
-    while queue and len(visited_pages) < 10:
-        page_url = queue.pop(0)
-        if page_url in visited_pages:
+    for title, href in page_links:
+        if "resmigazete.gov.tr" not in href:
             continue
-        visited_pages.add(page_url)
+        if is_pdf_url(href):
+            if href not in seen_pdf:
+                seen_pdf.add(href)
+                pdf_candidates.append((title, href, base_url))
+        else:
+            t_norm = normalize_tr(title)
+            if any(w in t_norm for w in ("universite", "enstitu", "yuksekokul", "fakul")):
+                uni_pages.append((title, href))
+            elif "/ilanlar/" in href:
+                uni_pages.append((title, href))
 
-        resp = fetch_response(page_url)
+    print(f"UNIVERSITE SAYFA SAYISI: {len(uni_pages)} | DIREKT PDF: {len(pdf_candidates)}")
+
+    # Her universite sayfasina tek tek girip PDF'lerini topla
+    visited_uni = set()
+    for uni_title, uni_url in uni_pages[:80]:
+        if uni_url in visited_uni:
+            continue
+        visited_uni.add(uni_url)
+
+        resp = fetch_response(uni_url)
         if not resp:
             continue
 
         ct = resp.headers.get("Content-Type", "")
-        if is_pdf_url(page_url, ct):
-            if page_url not in seen_pdf:
-                seen_pdf.add(page_url)
-                pdf_candidates.append(("Ilan PDF", page_url))
+        if is_pdf_url(uni_url, ct):
+            if uni_url not in seen_pdf:
+                seen_pdf.add(uni_url)
+                pdf_candidates.append((uni_title, uni_url, uni_url))
             continue
 
         resp.encoding = resp.apparent_encoding or "utf-8"
-        page_links = collect_links(page_url, resp.text)
-        for title, href in page_links:
-            if is_pdf_url(href):
-                if href not in seen_pdf:
-                    seen_pdf.add(href)
-                    pdf_candidates.append((title, href))
-            elif "resmigazete.gov.tr" in href and href not in visited_pages and len(queue) < 15:
-                if any(w in normalize_tr(f"{title} {href}") for w in ("ilan", "universite", "kadro", "tarih")):
-                    queue.append(href)
+        sub_links = collect_links(uni_url, resp.text)
+        for sub_title, sub_href in sub_links:
+            if is_pdf_url(sub_href) and sub_href not in seen_pdf:
+                seen_pdf.add(sub_href)
+                label = sub_title if sub_title != "Baglanti" else uni_title
+                pdf_candidates.append((f"{uni_title} - {label}", sub_href, uni_url))
 
-    print(f"BULUNAN PDF SAYISI: {len(pdf_candidates)}")
+    print(f"TOPLAM PDF ADAYI: {len(pdf_candidates)}")
 
-    # Istege bagli ek kelimeler varsa (ve/veya mantigina) ekle
     raw_filters = os.environ.get("ALAN_FILTRESI", "").strip()
     extra_filters = [f.strip().lower() for f in raw_filters.split(",") if f.strip()]
     keywords = list(DEFAULT_KEYWORDS) + extra_filters
@@ -222,7 +229,7 @@ def main():
     matches = []
 
     checked_pdfs = 0
-    for title, pdf_url in pdf_candidates[:60]:
+    for label, pdf_url, source_page in pdf_candidates[:120]:
         if pdf_url in seen:
             continue
         resp = fetch_response(pdf_url)
@@ -231,19 +238,19 @@ def main():
         checked_pdfs += 1
         pdf_text = extract_pdf_text(resp.content)
 
-        matched_kws = find_matched_keywords(f"{title} {pdf_url} {pdf_text}", keywords)
+        matched_kws = find_matched_keywords(f"{label} {pdf_url} {pdf_text}", keywords)
         if matched_kws:
             seen.add(pdf_url)
-            matches.append((title, pdf_url, matched_kws))
+            matches.append((label, pdf_url, source_page, matched_kws))
 
     save_seen(seen)
-    print(f"INCELENEN PDF SAYISI: {checked_pdfs} | Yeni eslesme sayisi: {len(matches)}")
+    print(f"INCELENEN PDF: {checked_pdfs} | Yeni eslesme: {len(matches)}")
 
     if matches:
-        lines = [f"Resmi Gazete - Cesitli Ilanlar PDF ({len(matches)} yeni eslesme):\n"]
-        for title, pdf_url, matched_kws in matches[:40]:
+        lines = [f"Resmi Gazete - {len(matches)} yeni eslesme (Arastirma Gorevlisi / Psikoloji):\n"]
+        for label, pdf_url, source_page, matched_kws in matches[:50]:
             kw_text = ", ".join(matched_kws)
-            lines.append(f"- [{kw_text}] {title}\n  {pdf_url}")
+            lines.append(f"- [{kw_text}] {label}\n  PDF: {pdf_url}\n  Sayfa: {source_page}")
         send_email(
             f"Resmi Gazete: {len(matches)} Yeni Ilan (Arastirma Gorevlisi / Psikoloji)",
             "\n".join(lines),

@@ -1,0 +1,40 @@
+name: Resmi Gazete Arastirma Gorevlisi Takibi
+
+on:
+  schedule:
+    # UTC 04:30 = Turkiye saati (UTC+3) 07:30
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Repoyu indir
+        uses: actions/checkout@v4
+
+      - name: Python kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Paketleri yukle
+        run: pip install requests beautifulsoup4
+
+      - name: Kontrolu calistir
+        env:
+          MAIL_SENDER: ${{ secrets.MAIL_SENDER }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          ALAN_FILTRESI: ${{ vars.ALAN_FILTRESI }}
+        run: python check_rg.py
+
+      - name: Gorulen ilanlari kaydet
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f seen_links.json || true
+          git commit -m "Update seen links" || exit 0
+          git push

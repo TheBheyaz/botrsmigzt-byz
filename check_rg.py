@@ -28,9 +28,11 @@ def fetch_html():
     for url in get_candidate_urls():
         try:
             resp = requests.get(url, headers=HEADERS, timeout=25)
+            print(f"DENENEN URL: {url} -> HTTP {resp.status_code}, boyut: {len(resp.text)}")
             if resp.status_code == 200 and len(resp.text) > 500:
                 return url, resp.text
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            print(f"DENENEN URL: {url} -> HATA: {exc}")
             continue
     return None, None
 
@@ -78,13 +80,16 @@ def main():
         return
 
     soup = BeautifulSoup(html, "html.parser")
+    all_links = soup.find_all("a", href=True)
+    print(f"SECILEN SAYFA: {base_url} | Toplam link: {len(all_links)}")
+
     raw_filters = os.environ.get("ALAN_FILTRESI", "").strip()
     area_filters = [f.strip().lower() for f in raw_filters.split(",") if f.strip()]
 
     seen = load_seen()
     matches = []
 
-    for a in soup.find_all("a", href=True):
+    for a in all_links:
         title = re.sub(r"\s+", " ", a.get_text(" ", strip=True))
         href = urljoin(base_url, a["href"].strip())
         haystack = f"{title} {href}".lower()
@@ -100,6 +105,7 @@ def main():
         matches.append((title or "Ilan", href))
 
     save_seen(seen)
+    print(f"Yeni eslesme sayisi: {len(matches)}")
 
     if matches:
         lines = [f"Resmi Gazete - {len(matches)} yeni Arastirma Gorevlisi ilani:\n"]

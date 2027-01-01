@@ -9,8 +9,6 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: Repoyu indir
         uses: actions/checkout@v4
@@ -23,6 +21,14 @@ jobs:
       - name: Paketleri yukle
         run: pip install requests beautifulsoup4
 
+      - name: Gorulen ilanlari geri yukle
+        uses: actions/cache@v4
+        with:
+          path: seen_links.json
+          key: rg-seen-links-${{ github.run_id }}
+          restore-keys: |
+            rg-seen-links-
+
       - name: Kontrolu calistir
         env:
           MAIL_SENDER: ${{ secrets.MAIL_SENDER }}
@@ -30,14 +36,3 @@ jobs:
           MAIL_TO: ${{ secrets.MAIL_TO }}
           ALAN_FILTRESI: ${{ vars.ALAN_FILTRESI }}
         run: python check_rg.py
-
-      - name: Gorulen ilanlari kaydet
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -f seen_links.json || true
-          if ! git diff --cached --quiet; then
-            git commit -m "Update seen links"
-          fi
-          git pull --rebase --autostash origin main || true
-          git push || (git pull --rebase --autostash origin main && git push)

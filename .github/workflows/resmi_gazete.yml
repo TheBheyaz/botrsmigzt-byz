@@ -19,7 +19,7 @@ jobs:
           python-version: "3.12"
 
       - name: Paketleri yukle
-        run: pip install requests beautifulsoup4
+        run: pip install requests beautifulsoup4 pypdf
 
       - name: Gorulen ilanlari geri yukle
         uses: actions/cache@v4
@@ -35,4 +35,5 @@ jobs:
           MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
           ALAN_FILTRESI: ${{ vars.ALAN_FILTRESI }}
+          TEST_TARIH: ${{ vars.TEST_TARIH }}
         run: python check_rg.py
